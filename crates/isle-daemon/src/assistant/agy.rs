@@ -7,6 +7,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
@@ -53,11 +54,19 @@ const PER_CONVERSATION: &[&str] = &[
     "implicit",
 ];
 
-/// Where agy keeps its sign-in, under its home: before agy 1.4, and since (beside the system keyring).
+/// Where agy keeps its sign-in, under its home: before agy 1.4, and since (when not using the system keyring).
 pub const LOGIN: &str = ".gemini/antigravity-cli/antigravity-oauth-token";
 const STANDALONE_LOGIN: &str = ".gemini/jetski-standalone-oauth-token";
+/// Attributes agy stores its OAuth token under in the system keyring (Secret Service).
+const KEYRING_SERVICE: &str = "gemini";
+const KEYRING_USERNAME: &str = "antigravity";
+/// Searching the keyring takes milliseconds; cap it so a stalled keyring daemon never holds up isled.
+const KEYRING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Whether the user signed in to agy in `home`, as either version keeps it.
+/// Whether the last Secret Service lookup saw agy's keyring item (updated by `refresh_keyring_sign_in`).
+static KEYRING_SIGNED_IN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the user signed in to agy in `home`, as either file-backed version keeps it.
 pub fn signed_in_at(home: &Path) -> bool {
     [LOGIN, STANDALONE_LOGIN]
         .iter()
@@ -72,9 +81,65 @@ fn link_login(user: &Path, isle: &Path) {
     }
 }
 
-/// Whether the user signed in to agy, in their own home.
+/// Whether the user signed in to agy, via its token file or the system keyring.
 pub fn signed_in() -> bool {
     dirs::home_dir().is_some_and(|home| signed_in_at(&home))
+        || KEYRING_SIGNED_IN.load(Ordering::Relaxed)
+}
+
+/// Checks the system keyring (Secret Service) for agy's sign-in without unlocking or reading the
+/// secret itself, and caches the result for synchronous `signed_in` checks.
+pub async fn refresh_keyring_sign_in(bus: Option<&zbus::Connection>) -> bool {
+    if dirs::home_dir().is_some_and(|home| signed_in_at(&home)) {
+        return true;
+    }
+    let found = tokio::time::timeout(KEYRING_TIMEOUT, keyring_has_login(bus))
+        .await
+        .unwrap_or(false);
+    KEYRING_SIGNED_IN.store(found, Ordering::Relaxed);
+    found
+}
+
+/// Whether `org.freedesktop.secrets` holds an item for agy (locked or unlocked); never auto-starts a keyring.
+async fn keyring_has_login(bus: Option<&zbus::Connection>) -> bool {
+    let owned;
+    let bus = match bus {
+        Some(bus) => bus,
+        None => {
+            let Ok(session) = zbus::Connection::session().await else {
+                return false;
+            };
+            owned = session;
+            &owned
+        }
+    };
+    let Ok(proxy) = (async {
+        let proxy: zbus::Proxy = zbus::proxy::Builder::new(bus)
+            .destination("org.freedesktop.secrets")?
+            .path("/org/freedesktop/secrets")?
+            .interface("org.freedesktop.Secret.Service")?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await?;
+        zbus::Result::Ok(proxy)
+    })
+    .await
+    else {
+        return false;
+    };
+    let attributes = HashMap::from([("service", KEYRING_SERVICE), ("username", KEYRING_USERNAME)]);
+    type SearchReply = (
+        Vec<zbus::zvariant::OwnedObjectPath>,
+        Vec<zbus::zvariant::OwnedObjectPath>,
+    );
+    let reply = proxy
+        .call_with_flags::<_, _, SearchReply>(
+            "SearchItems",
+            zbus::proxy::MethodFlags::NoAutoStart.into(),
+            &(attributes,),
+        )
+        .await;
+    matches!(reply, Ok(Some((unlocked, locked))) if !unlocked.is_empty() || !locked.is_empty())
 }
 
 // Antigravity's plan usage (Settings → AI Usage → Antigravity, off by default), after @naufalgholib's work (#32).

@@ -189,6 +189,9 @@ impl Shared {
 
 /// `provider`'s plan and models now.
 async fn read(provider: Provider) -> Found {
+    if provider == Provider::Agy && provider.program().is_some() {
+        super::agy::refresh_keyring_sign_in(None).await;
+    }
     // opencode answers with OpenCode's free models signed in or not.
     let usable = provider == Provider::Opencode || provider.signed_in();
     let Some(program) = provider.program().filter(|_| usable) else {

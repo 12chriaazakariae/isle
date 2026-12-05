@@ -43,7 +43,10 @@ use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{Connection, fdo, interface};
 
 pub use self::agenda::Sources;
-pub use self::agy::{UsageError as AgyUsageError, signed_in as agy_signed_in, usage as agy_usage};
+pub use self::agy::{
+    UsageError as AgyUsageError, refresh_keyring_sign_in as agy_refresh_keyring_sign_in,
+    signed_in as agy_signed_in, usage as agy_usage,
+};
 // What every AI answers with is shared with every system (isle-assistant).
 use isle_assistant::answer;
 use isle_assistant::request::{one_line, said, soften};
@@ -1587,6 +1590,9 @@ async fn start_brain(
     session: &mut Session,
 ) -> Result<(), Failure> {
     let wanted = or(&session.context.provider, "auto").to_owned();
+    if matches!(wanted.as_str(), "auto" | "agy") && Provider::Agy.program().is_some() {
+        agy::refresh_keyring_sign_in(Some(iface.signal_emitter().connection())).await;
+    }
     // Reading sign-ins can start a program (opencode 2's `auth export`): not on the daemon's own threads.
     let picked = tokio::task::spawn_blocking(move || Provider::pick(&wanted))
         .await
@@ -1961,10 +1967,13 @@ async fn publish(iface: &InterfaceRef<AssistantService>, update: impl FnOnce(&mu
     }
 }
 
-/// Asks what `report` cannot ask without waiting: opencode's version, so opencode 2's sign-ins are read.
+/// Asks what `report` cannot ask without waiting: opencode's version and agy's keyring sign-in.
 pub async fn prepare_report() {
     if let Some(program) = Provider::Opencode.program() {
         opencode::learn_version(&program).await;
+    }
+    if Provider::Agy.program().is_some() {
+        agy::refresh_keyring_sign_in(None).await;
     }
 }
 

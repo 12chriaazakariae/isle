@@ -45,16 +45,18 @@ const BUSY_RETRIES: [Duration; 2] = [Duration::from_secs(60), Duration::from_sec
 const CODEX_TAIL: u64 = 256 * 1024;
 /// Asked to refresh (the page opened), Claude is asked again only after this long.
 const CLAUDE_AT_MOST: Duration = Duration::from_secs(2 * 60);
-/// Antigravity is read only when the page opens, and then at most this often (see `agy_wait_after`).
-const AGY_AT_MOST: Duration = Duration::from_secs(30 * 60);
+/// Antigravity is refreshed in the background this often while unlocked, and on opening the page at most
+/// every `AGY_AT_MOST` (see `agy_wait_after`).
+const AGY_EVERY: Duration = Duration::from_secs(5 * 60);
+const AGY_AT_MOST: Duration = Duration::from_secs(2 * 60);
 /// After a failed read, opening the page asks again after this long.
-const AGY_AFTER_FAILURE: Duration = Duration::from_secs(5 * 60);
+const AGY_AFTER_FAILURE: Duration = Duration::from_secs(60);
 /// A failed read (the network slow, agy busy starting up at login) is tried again by itself this long after the
 /// first, second and third failure in a row; after that, on opening the page.
 const AGY_RETRIES: [Duration; 3] = [
+    Duration::from_secs(5),
     Duration::from_secs(20),
     Duration::from_secs(60),
-    Duration::from_secs(3 * 60),
 ];
 const CLAUDE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Only Codex's newest session logs are looked at.
@@ -356,12 +358,13 @@ pub async fn run(iface: InterfaceRef<UsageService>, refresh: Arc<Notify>) {
                 providers.extend(read);
             }
         }
-        // Not on a timer: only on opening the page, at most every 30 minutes, with nobody looking never.
-        let agy_from = providers.len();
+        // Refreshed in the background while unlocked, and sooner when the page opens (at most every `AGY_AT_MOST`).
+        let mut agy_active = false;
         if config.agy
             && config.assistant
-            && let Some(program) = agy_program()
+            && let Some(program) = agy_program(iface.signal_emitter().connection()).await
         {
+            agy_active = true;
             // The numbers kept from before (a login, isled restarted, signed out and in) first: a read that fails
             // now keeps them, saying why they are old, rather than the kept ones hiding why.
             if !agy_loaded {
@@ -369,8 +372,9 @@ pub async fn run(iface: InterfaceRef<UsageService>, refresh: Arc<Notify>) {
                 agy = agy_store.load();
             }
             let retry = agy_retry.is_some_and(|at| Instant::now() >= at);
-            let due = asked_agy.is_none_or(|at| at.elapsed() >= agy_wait);
-            if !paused && (retry || (opened && due)) {
+            let page_due = asked_agy.is_none_or(|at| at.elapsed() >= agy_wait);
+            let bg_due = agy_failures == 0 && asked_agy.is_none_or(|at| at.elapsed() >= AGY_EVERY);
+            if !paused && (retry || bg_due || (opened && page_due)) {
                 asked_agy = Some(Instant::now());
                 // The others show at once: agy may take a few seconds.
                 // With no numbers yet, its card says it is being read, not that it waits for the page.
@@ -464,18 +468,23 @@ pub async fn run(iface: InterfaceRef<UsageService>, refresh: Arc<Notify>) {
             .as_ref()
             .filter(|_| !paused)
             .map(|_| due_in(asked_grok, grok_wait));
-        let agy_due_in = agy_retry
-            .filter(|_| !paused)
-            .map(|at| at.saturating_duration_since(Instant::now()));
+        let agy_due_in = if paused || !agy_active {
+            None
+        } else if let Some(at) = agy_retry {
+            Some(at.saturating_duration_since(Instant::now()))
+        } else if agy_failures == 0 {
+            Some(due_in(asked_agy, AGY_EVERY))
+        } else {
+            None
+        };
         let remote_due = [claude_due_in, grok_due_in, agy_due_in]
             .into_iter()
             .flatten()
             .min();
-        // Antigravity's resets wake nothing: it is read again only on opening the page.
         next = Some(next_wait(
             config.codex && !paused && codex_signed_in(),
             remote_due,
-            next_reset(&providers[..agy_from], now_ms()),
+            next_reset(&providers, now_ms()),
         ));
         publish(&iface, Usage { providers }).await;
     }
@@ -1037,10 +1046,10 @@ fn agy_shell() -> Provider {
 }
 
 /// `agy`, when it is installed and signed in: nothing is asked of it otherwise.
-fn agy_program() -> Option<PathBuf> {
-    crate::assistant::agy_signed_in()
-        .then(|| crate::assistant::Provider::Agy.program())
-        .flatten()
+async fn agy_program(bus: &zbus::Connection) -> Option<PathBuf> {
+    let program = crate::assistant::Provider::Agy.program()?;
+    crate::assistant::agy_refresh_keyring_sign_in(Some(bus)).await;
+    crate::assistant::agy_signed_in().then_some(program)
 }
 
 /// ChatGPT's plan and limits: asked as Codex's /status does, as often as Claude's, and in between as Codex
