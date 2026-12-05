@@ -431,9 +431,11 @@ class UsagePage extends Page {
     // in a row under its bar, in a column beside its share.
     _limit({label: name, percent, resets_at_ms: resetsAt}, accent, where = 'single') {
         const used = Math.max(0, Math.min(100, percent));
-        // Its colour from the number shown: "80%" is never left white for a 79.6.
-        const shown = Math.round(used);
-        const level = shown >= this._marks.critical ? 'critical' : shown >= this._marks.warn ? 'warn' : 'normal';
+        const remaining = 100 - used;
+        // Its colour from the share used so warn/critical marks still trigger when quota runs low.
+        const usedShown = Math.round(used);
+        const level = usedShown >= this._marks.critical ? 'critical' : usedShown >= this._marks.warn ? 'warn' : 'normal';
+        const shown = Math.round(remaining);
         const single = where === 'single';
         const limit = new St.BoxLayout({...VERTICAL, style_class: 'isle-usage-limit', x_expand: true});
         const line = new St.BoxLayout({style_class: 'isle-usage-line'});
@@ -446,10 +448,10 @@ class UsagePage extends Page {
             this._resetLabels.push([reset, resetsAt, !single]);
         if (reset && where !== 'row-roomy')
             line.add_child(reset);
-        line.add_child(label(`${shown}%`, `isle-usage-percent ${level}${single ? '' : ' small'}`));
+        line.add_child(label(single ? `${shown}% left` : `${shown}%`, `isle-usage-percent ${level}${single ? '' : ' small'}`));
         limit.add_child(line);
 
-        const bar = new Bar(used / 100, level, accent);
+        const bar = new Bar(remaining / 100, level, accent);
         this._bars.push(bar);
         limit.add_child(bar);
         if (reset && where === 'row-roomy')
