@@ -922,7 +922,10 @@ export const Island = GObject.registerClass({
         const [width, actorHeight] = this._shape.get_size();
         const tinted = this._tint && this._tintStyle !== 'aura';
         // A pill stands apart from what is behind it: a hairline round it on black too.
+        // A closed notch sits inside the top bar, so fade its glass border in only as it opens.
         const edge = Theme.edge() ?? (gap > 0 ? PILL_EDGE : null);
+        const open = Math.max(0, Math.min(1, (height / uiScale() - GLASS_CLOSED) / (GLASS_OPEN - GLASS_CLOSED)));
+        const edgeScale = gap > 0 ? 1 : open;
         this._fill.setUniforms({
             frame: [width, actorHeight, this._shape.get_resource_scale() || 1, 0],
             body: [left + shift, right + shift, top, height],
@@ -932,7 +935,7 @@ export const Island = GObject.registerClass({
             tint: tinted ? [...this._tint, this._tintStrength] : [0, 0, 0, 0],
             style: {wash: 1, glow: 2}[this._tintStyle] ?? 0,
             edge: edge ? [...edge.color, 1] : [0, 0, 0, 0],
-            edgeAlpha: edge ? [edge.top, edge.bottom] : [0, 0],
+            edgeAlpha: edge ? [edge.top * edgeScale, edge.bottom * edgeScale] : [0, 0],
         });
     }
 

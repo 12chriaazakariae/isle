@@ -568,10 +568,12 @@ class GlassBackdrop extends St.Widget {
         this._mask.setUniforms(zip(SHAPE, [width, height, bottom, left, right, Math.min(radius, (right - left) / 2, bottom),
             shoulder, Math.min(crown, (right - left) / 2, bottom), reach, drop]));
         const tone = this._tone;
+        // A closed notch blends into the top bar without a rim or edge glow; pills keep theirs.
+        const rimScale = crown > 0 ? 1 : open;
         this._mask.setUniforms(zip(TONE, [tone.small + (tone.large - tone.small) * open, tone.lo, tone.span, tone.gamma,
-            tone.deep ?? 0, tone.sheen, tone.glow]));
+            tone.deep ?? 0, tone.sheen * rimScale, tone.glow * rimScale]));
         this._mask.setUniforms(zip(LENS, [tone.knee ?? 0.55, (tone.lens ?? 0) * uiScale(), (tone.band ?? 1) * uiScale(),
-            tone.spread ?? 0, tone.rim ?? 0, (tone.rimWidth ?? 1) * uiScale()]));
+            tone.spread ?? 0, (tone.rim ?? 0) * rimScale, (tone.rimWidth ?? 1) * uiScale()]));
         // A new size can bring other windows under it.
         if (!old || old.stageX !== stageX || old.stageY !== stageY || old.width !== width || old.height !== height)
             this._syncWindows();
