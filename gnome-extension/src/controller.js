@@ -1563,7 +1563,9 @@ export class Controller {
         }
         // An even width: centred on the display to the pixel, as much room on either side.
         size.width = 2 * Math.round(size.width / 2);
-        view.set_size(size.width, size.height);
+        // ExpandedView sizes its own height from header + pager + bottom padding so shrinking between a tall
+        // and a short page doesn't squash and clip the outgoing page before the island has finished shrinking.
+        view.set_size(size.width, view === this._expanded ? -1 : size.height);
         if (this._onBar)
             this._topBar.reserveWidth(this._compact.preferredWidth, this._footprint(this._compact));
         this._island.morph(size, view, {gentle: answer && presentation === 'voice' && this._island.view === view});

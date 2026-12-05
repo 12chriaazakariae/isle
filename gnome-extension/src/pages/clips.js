@@ -13,17 +13,21 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {thumbSize} from '../clipRules.js';
-import {VERTICAL, onUiScale, uiScale} from '../compat.js';
+import {VERTICAL, onUiScale, px, uiScale} from '../compat.js';
 import * as Format from '../format.js';
-import {Picture, icon, iconButton, label, scrollSideways, wrapLines} from '../widgets.js';
+import {Picture, icon, iconButton, label, wrapLines} from '../widgets.js';
 import {SHELF_CAPACITY} from './files.js';
 
+/** Cards per row in the vertical clipboard grid. */
+export const CLIP_COLUMNS = 4;
+/** Gap between cards horizontally and vertically, in CSS px. */
+export const CLIP_GAP = 8;
 /** isled keeps 20 recent items and up to 10 pinned ones. */
 const MAX_CARDS = 30;
 const MAX_PINNED = 10;
-/** Cards drawn at once (about a screenful); the rest follow a few per frame so opening never stutters. */
-const FIRST_CARDS = 6;
-const CARDS_PER_IDLE = 6;
+/** Cards drawn at once (three full rows); the rest follow a few per frame so opening never stutters. */
+const FIRST_CARDS = 12;
+const CARDS_PER_IDLE = 8;
 /** How long "Copied" and friends stay on a card. */
 const FEEDBACK_MS = 900;
 /** Looks like code: braces, semicolons at line ends, arrows, tags, indents. */
@@ -52,13 +56,70 @@ function matches(item, query, found) {
     return `${item.preview}\n${app}`.toLowerCase().includes(query);
 }
 
-/** Signals: `activated` (item, paste): a card was chosen; `paste` when by keyboard. */
+/** Lays visible clipboard cards in equal-width rows of `columns`, wrapping downwards as items grow. */
+const ClipGridLayout = GObject.registerClass(
+class ClipGridLayout extends Clutter.LayoutManager {
+    _init(columns, spacing = 0) {
+        super._init();
+        this._columns = columns;
+        this._spacing = spacing;
+    }
+
+    get spacing() {
+        return this._spacing;
+    }
+
+    set spacing(spacing) {
+        if (spacing === this._spacing)
+            return;
+        this._spacing = spacing;
+        this.layout_changed();
+    }
+
+    vfunc_get_preferred_width(_container, _forHeight) {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height(container, forWidth) {
+        const visible = container.get_children().filter(child => child.visible);
+        if (visible.length === 0)
+            return [0, 0];
+        const cellWidth = forWidth > 0
+            ? Math.max(0, Math.floor((forWidth - (this._columns - 1) * this._spacing) / this._columns))
+            : -1;
+        const [, cardHeight] = visible[0].get_preferred_height(cellWidth);
+        const rows = Math.ceil(visible.length / this._columns);
+        const height = rows * cardHeight + (rows - 1) * this._spacing;
+        return [height, height];
+    }
+
+    vfunc_allocate(container, box) {
+        const visible = container.get_children().filter(child => child.visible);
+        if (visible.length === 0)
+            return;
+        const width = box.get_width();
+        const cellWidth = Math.max(0, Math.floor((width - (this._columns - 1) * this._spacing) / this._columns));
+        const [, cardHeight] = visible[0].get_preferred_height(cellWidth);
+        visible.forEach((child, index) => {
+            const col = index % this._columns;
+            const row = Math.floor(index / this._columns);
+            const x1 = box.x1 + col * (cellWidth + this._spacing);
+            const x2 = col === this._columns - 1 ? box.x2 : x1 + cellWidth;
+            const y1 = box.y1 + row * (cardHeight + this._spacing);
+            child.allocate(new Clutter.ActorBox({x1, y1, x2, y2: y1 + cardHeight}));
+        });
+    }
+});
+
+/** Signals: `activated` (item, paste): a card was chosen; `paste` when by keyboard;
+ * `count-changed`: the number of cards shown changed. */
 export const ClipsView = GObject.registerClass({
     Signals: {
         'activated': {param_types: [GObject.TYPE_JSOBJECT, GObject.TYPE_BOOLEAN]},
+        'count-changed': {},
     },
 }, class ClipsView extends St.Widget {
-    /** A sideways strip of cards, with an empty state in its place when none match. */
+    /** A vertical grid of cards, with an empty state in its place when none match. */
     _init(daemon) {
         super._init({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
         this._daemon = daemon;
@@ -79,23 +140,25 @@ export const ClipsView = GObject.registerClass({
         /** Every item, pinned first; the cards of those that match `kind` and `query` show. */
         this._all = [];
         this._shown = [];
+        this._lastShownCount = 0;
         /** Drawn cards by item id, in the strip in the order of `_all`. */
         this._cards = new Map();
         /** A card's "Copied" (or similar), kept across redraws while it shows. */
         this._flashing = null;
 
-        this._strip = new St.BoxLayout({style_class: 'isle-clips'});
+        this._gridLayout = new ClipGridLayout(CLIP_COLUMNS, px(CLIP_GAP));
+        this._strip = new St.Widget({layout_manager: this._gridLayout, x_expand: true});
+        onUiScale(this._strip, scale => (this._gridLayout.spacing = CLIP_GAP * scale), {now: false});
+        const list = new St.BoxLayout({...VERTICAL, style_class: 'isle-clips'});
+        list.add_child(this._strip);
         this._scroll = new St.ScrollView({
             style_class: 'isle-clips-scroll',
-            hscrollbar_policy: St.PolicyType.EXTERNAL,
-            vscrollbar_policy: St.PolicyType.NEVER,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.EXTERNAL,
             x_expand: true,
             y_expand: true,
         });
-        this._scroll.set_child(this._strip);
-        // The wheel scrolls the cards sideways when they overflow, rather
-        // than flipping the page.
-        this._scroll.connect('scroll-event', (_actor, event) => this._onScroll(event));
+        this._scroll.set_child(list);
         this.add_child(this._scroll);
 
         this._empty = new St.BoxLayout({
@@ -111,6 +174,11 @@ export const ClipsView = GObject.registerClass({
         this._empty.add_child(this._emptyTitle);
         this._empty.add_child(this._emptyHint);
         this.add_child(this._empty);
+    }
+
+    /** How many cards match the current filter and search. */
+    get shownCount() {
+        return this._shown.length;
     }
 
     /** Moves the cards' ages ("2m") on, for the page opening again later. */
@@ -233,6 +301,10 @@ export const ClipsView = GObject.registerClass({
         this._scroll.visible = this._shown.length > 0;
         this._empty.visible = this._shown.length === 0;
         this._updateEmpty();
+        if (this._shown.length !== this._lastShownCount) {
+            this._lastShownCount = this._shown.length;
+            this.emit('count-changed');
+        }
     }
 
     /** Whether a shown item still waits for its card. */
@@ -299,24 +371,27 @@ export const ClipsView = GObject.registerClass({
         this._syncSelection();
     }
 
-    /** Moves the keyboard selection by `step` cards. */
+    /** Moves the keyboard selection by `step` cards (or rows when stepping by `CLIP_COLUMNS`). */
     moveSelection(step) {
         if (this._shown.length === 0)
             return;
         this._selected = Math.min(this._shown.length - 1, Math.max(0, this._selected + step));
         // Arrowing faster than the cards are drawn.
         this._addCards(Infinity, this._selected + 1);
-        // Keep the selected card in view.
-        // Cards just drawn have no position yet; all are the same width.
+        this._syncSelection();
+        // Keep the selected card's row in view.
         const first = this._cards.get(this._shown[0].id);
-        const spacing = this._strip.get_theme_node().get_length('spacing');
-        const width = first.width;
-        const x = this._selected * (width + spacing);
-        const adjustment = this._scroll.hadjustment;
-        if (x < adjustment.value)
-            adjustment.ease(x, {duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-        else if (x + width > adjustment.value + adjustment.page_size)
-            adjustment.ease(x + width - adjustment.page_size, {duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        if (!first)
+            return;
+        const row = Math.floor(this._selected / CLIP_COLUMNS);
+        const rowHeight = first.height;
+        const spacing = this._gridLayout.spacing;
+        const y = row * (rowHeight + spacing);
+        const adjustment = this._scroll.vadjustment;
+        if (y < adjustment.value)
+            adjustment.ease(y, {duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        else if (y + rowHeight > adjustment.value + adjustment.page_size)
+            adjustment.ease(y + rowHeight - adjustment.page_size, {duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
     }
 
     /** Chooses the selected card, as Enter does. */
@@ -342,11 +417,6 @@ export const ClipsView = GObject.registerClass({
             else
                 card.remove_style_pseudo_class('selected');
         }
-    }
-
-    /** Any wheel direction moves the strip sideways, once it overflows. */
-    _onScroll(event) {
-        return scrollSideways(this._scroll, event);
     }
 
     // Cards

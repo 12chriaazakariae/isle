@@ -29,6 +29,9 @@ const GRID_HEIGHT = 105;
 const MAX_ROW_HEIGHT = 21;
 const STANDARD_PAGE_HEIGHT = 150;
 const TALL_ROW_HEIGHT = 32;
+const CALENDAR_MIN_HEIGHT = 240;
+const CALENDAR_MAX_HEIGHT = 340;
+const MAX_GRID_HEIGHT = GRID_HEIGHT + (CALENDAR_MIN_HEIGHT - STANDARD_PAGE_HEIGHT);
 /** Events of a desktop calendar with no colour of its own (blue), and Isle's own (orange), as RGB. */
 const SYSTEM_COLOR = [10, 132, 255];
 const OWN_COLOR = [255, 159, 10];
@@ -133,7 +136,9 @@ export const CalendarPage = GObject.registerClass({
             height,
         });
         this.name = 'calendar';
-        this._gridHeight = GRID_HEIGHT + Math.max(0, (height ?? STANDARD_PAGE_HEIGHT) - STANDARD_PAGE_HEIGHT);
+        this._baseHeight = height ?? STANDARD_PAGE_HEIGHT;
+        this._eventCount = 0;
+        this._gridHeight = Math.min(MAX_GRID_HEIGHT, GRID_HEIGHT + Math.max(0, this.pageHeight - STANDARD_PAGE_HEIGHT));
         onUiScale(this, scale => (this.layout_manager.spacing = 24 * scale));
         this._today = startOfDay(new Date());
         /** The day whose events are listed. */
@@ -679,9 +684,24 @@ export const CalendarPage = GObject.registerClass({
         return true;
     }
 
+    /** Larger default height matching Notifications, growing dynamically with the day's events. */
+    get pageHeight() {
+        const base = Math.max(CALENDAR_MIN_HEIGHT, this._baseHeight ?? STANDARD_PAGE_HEIGHT);
+        const count = this._eventCount ?? 0;
+        // Header + add field (~72 px) plus event rows (~36 px each).
+        const needed = count > 0 ? 72 + count * 36 + 12 : base;
+        return Math.max(base, Math.min(CALENDAR_MAX_HEIGHT, needed));
+    }
+
+    set pageHeight(height) {
+        super.pageHeight = height;
+    }
+
     /** Taller or back (Settings → Size): the month drawn again for its new room. */
     onPageHeight(height) {
-        this._gridHeight = GRID_HEIGHT + Math.max(0, height - STANDARD_PAGE_HEIGHT);
+        this._baseHeight = height;
+        this._syncHeight();
+        this._gridHeight = Math.min(MAX_GRID_HEIGHT, GRID_HEIGHT + Math.max(0, this.pageHeight - STANDARD_PAGE_HEIGHT));
         this._grid.height = px(this._gridHeight);
         this._shownMonth = null;
         this._refresh();
@@ -713,6 +733,7 @@ export const CalendarPage = GObject.registerClass({
         this._renderDayHeader();
         const now = new Date();
         const events = this._eventsOn(this._selected);
+        this._eventCount = events.length;
         const agenda = JSON.stringify([
             this._selected.getTime(),
             Format.uses12Hour(),
@@ -723,6 +744,7 @@ export const CalendarPage = GObject.registerClass({
             this._shownAgenda = agenda;
             this._renderAgenda(events);
         }
+        this._syncHeight();
         this._syncNoAccounts();
         this._syncListShown();
     }

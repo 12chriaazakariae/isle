@@ -140,6 +140,10 @@ export const ExpandedView = GObject.registerClass({
                 if (page === this.page)
                     this._syncWidth();
             });
+            page.connect('height-changed', () => {
+                if (page === this.page)
+                    this.syncHeight();
+            });
             page.connect('tint-changed', () => {
                 if (page === this.page)
                     this.emit('tint-changed');
@@ -387,7 +391,10 @@ export const ExpandedView = GObject.registerClass({
             y_expand: true,
         });
         for (const page of this._pages) {
+            // Anchored at the top so a shorter page keeps y=0 while a taller page slides in or out:
+            // Clutter.BinLayout only honours y_align when y_expand is true (otherwise it centres vertically).
             page.x_expand = page.y_expand = true;
+            page.y_align = Clutter.ActorAlign.START;
             page.hide();
             this._pager.add_child(page);
         }
@@ -605,6 +612,8 @@ export const ExpandedView = GObject.registerClass({
                 duration: SLIDE_DURATION,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                 onStopped: () => {
+                    if (next !== this.page)
+                        return;
                     this._sliding = false;
                     this._pagerArea.height = px(this._shownHeight ?? this.pageHeight);
                 },

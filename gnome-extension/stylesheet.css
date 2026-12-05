@@ -1010,12 +1010,11 @@
 /* While a file is on its way in. */
 .isle-shelf-hint.active { color: #ffffff; font-weight: 600; }
 
-.isle-clips-scroll { -st-hfade-offset: 18px; }
-.isle-clips { spacing: 8px; }
+.isle-clips-scroll { -st-vfade-offset: 18px; }
+.isle-clips { padding-bottom: 8px; }
 
 .isle-clip {
-  width: 136px;
-  /* 107 with its border, as the row has always given it: its own height now, so a taller page (Settings → Size)
+  /* 107 with its border, as the grid has always given it: its own height now, so a taller page (Settings → Size)
    * leaves the cards as they are (their pictures are made for it, #24). */
   height: 103px;
   border-radius: 12px;

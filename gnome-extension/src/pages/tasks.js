@@ -86,6 +86,8 @@ class TasksPage extends Page {
             height,
         });
         this.name = 'reminders';
+        this._baseHeight = height ?? 150;
+        this._shownCount = 0;
         /** The reminder being renamed, if any; the list holds still meanwhile. */
         this._renaming = null;
         /** Reminders ticked a moment ago, on their way out; the list holds still meanwhile. */
@@ -118,6 +120,26 @@ class TasksPage extends Page {
 
         this.watch(['tasks'], () => this._update());
         this._update();
+    }
+
+    /** Grows with the open reminders so the list and new-reminder field stay visible without cramping. */
+    get pageHeight() {
+        const base = this._baseHeight ?? 150;
+        const count = this._shownCount ?? 0;
+        if (count === 0)
+            return base;
+        // Header (~42 px), each reminder row (~34 px) plus the new-reminder row (~36 px).
+        const needed = 42 + count * 34 + 36 + 10;
+        return Math.max(base, Math.min(340, needed));
+    }
+
+    set pageHeight(height) {
+        super.pageHeight = height;
+    }
+
+    onPageHeight(height) {
+        this._baseHeight = height;
+        this._syncHeight();
     }
 
     /** Open and done alike, as isled has them. */
@@ -271,8 +293,10 @@ class TasksPage extends Page {
             previous = row;
         }
         this._known = new Set(shown.map(task => task.id));
+        this._shownCount = shown.length;
         this._empty.visible = shown.length === 0;
         this._empty.text = tasks.length > shown.length ? 'All done' : 'No reminders';
+        this._syncHeight();
     }
 
     /** Opens `row` from nothing to its height, fading in, while the rows below make room. */

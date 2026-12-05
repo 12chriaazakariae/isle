@@ -39,7 +39,7 @@ All sizes are logical pixels.
 | Compact, hanging | as wide as it shows, at least 152 × (P + 30; Settings 24–40) | 16 | 10 | As above |
 | Peek (alert) | fits its content, up to 380 wide × (P + 50); 50 high off a black bar; 9 px round the badge above, below and on its left; words, the value or a button end 14 px from the right edge, clear of the corner's curve | 28 | 13 | Badge · title/subtitle (a notification's words on up to two lines) · value, level bar or button, centred |
 | Peek with buttons | fits its words up to 440, its buttons whole up to 560; buttons that don't fit go on to a line below; 16 px round one lit along its edges | 28 | 13 | Badge · title/subtitle · code · small buttons under the words, from the left |
-| Expanded | at least 600 × (P + 170) on every page; wider when its tabs and status need room (about 650 with the usual tabs); 720 for lyrics. With Settings → Island → Size on Large, 720 wide (840 for lyrics) × (P + 230): every page 210 tall, each laid out for the room (the cover and the timer's ring 146 px, the month's days 24 px (22 with six weeks), more rows of notifications and reminders, the call's window copy larger), the type 12% larger (see Size, below) and the clipboard's cards their usual size (107 px, from the top) | 32 | 22 | Header row (tabs) · page, 20 px in from the sides and the bottom |
+| Expanded | at least 600 × (P + 170) on every page; wider when its tabs and status need room (about 650 with the usual tabs); 720 for lyrics. With Settings → Island → Size on Large, 720 wide (840 for lyrics) × (P + 230): base page height 210, each laid out for the room (the cover and the timer's ring 146 px, the month's days 24 px (22 with six weeks), more rows of notifications and reminders, the call's window copy larger), the type 12% larger (see Size, below). List- and grid-backed pages (Notifications, Reminders, Apps, Calendar from 240 px, and Shelf's Clipboard tab) grow dynamically in height with their content up to 340 px while keeping the island's width fixed, anchored at the top so switching between taller and shorter pages never jumps | 32 | 22 | Header row (tabs) · page, 20 px in from the sides and the bottom |
 
 Every width is even, so the island sits centred on its display to the pixel.
 
@@ -527,7 +527,8 @@ segmented control (switching crossfades), and a third, Phone, while sharing
 with a phone.
 
 - **Clipboard**: what was copied, pinned items first, then newest first, as
-  cards (136 × 96): text
+  cards (107 px tall) in a 4-column vertical grid that grows with its rows up
+  to 340 px and scrolls vertically with faded edges: text
   (three lines; code in a monospace font), links (site and address), images
   (thumbnail with its size) and files (icon, name, "+2 more"). Each card shows
   the app it came from and how long ago. Click a card to copy it ("Copied"
@@ -537,7 +538,8 @@ with a phone.
   images, files; the chosen one lit, the others dimmed), search (a round
   button that opens into a field, closing again when left empty) and
   Clear all (asks once more; pinned items are kept). Opened with Super+V, the search
-  field has the keyboard: ← → ↑ ↓ choose a card (white outline), among those
+  field has the keyboard: ← → step card by card and ↑ ↓ step by row (white
+  outline), among those
   the search shows, Enter pastes it into the window in front (Ctrl+Shift+V in
   terminals).
 - **Files**: at most 6 files, all in view with no scrolling; a seventh is
