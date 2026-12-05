@@ -45,6 +45,7 @@ class NotificationsPage extends Page {
         });
         this.name = 'notifications';
         this._center = center;
+        this._baseHeight = height ?? 150;
 
         this.add_child(this._buildBar());
         this.add_child(this._buildDndNote());
@@ -66,6 +67,42 @@ class NotificationsPage extends Page {
         this._stale = true;
         this._updateDnd();
         this.connect('destroy', () => this._onDestroy());
+    }
+
+    /** Grows with the list so multiple cards show whole instead of clipping at the bottom. */
+    get pageHeight() {
+        const base = this._baseHeight ?? 150;
+        const notifications = this._center?.notifications ?? [];
+        if (notifications.length === 0)
+            return base;
+
+        let rowsHeight = 0;
+        for (const notification of notifications) {
+            const hasActions = (notification.actions?.length ?? 0) > 0;
+            const body = this._bodyText(notification);
+            const rowHeight = hasActions ? 92 : body.length > 70 ? 78 : body ? 64 : 46;
+            rowsHeight += rowHeight + 8;
+        }
+        const barHeight = this._center.dnd ? 65 : 45;
+        return Math.max(base, Math.min(340, barHeight + rowsHeight + 10));
+    }
+
+    set pageHeight(height) {
+        super.pageHeight = height;
+    }
+
+    onPageHeight(height) {
+        this._baseHeight = height;
+        this._syncHeight();
+    }
+
+    _syncHeight() {
+        const next = px(this.pageHeight);
+        if (this._syncedHeight === next)
+            return;
+        this._syncedHeight = next;
+        this.height = next;
+        this.emit('height-changed');
     }
 
     /** Unseen notifications make it the page to open on. */
@@ -147,6 +184,7 @@ class NotificationsPage extends Page {
             }, {keep: true});
         }
         this.markCold();
+        this._syncHeight();
         this.emit('news-changed');
     }
 
@@ -189,6 +227,7 @@ class NotificationsPage extends Page {
         // Seen while open: no unread dot for something already on screen.
         if (this.active && seen)
             this._center.acknowledgeAll();
+        this._syncHeight();
     }
 
     /** Removes `notification`'s card. */
@@ -352,6 +391,7 @@ class NotificationsPage extends Page {
             this._update();
         else
             this._rows.forEach(({time, datetime}) => (time.text = Format.ago(datetime)));
+        this._syncHeight();
     }
 
     /** Lets go of the notification center's signals. */

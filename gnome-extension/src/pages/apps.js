@@ -10,7 +10,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import {VERTICAL} from '../compat.js';
+import {VERTICAL, px} from '../compat.js';
 import * as Format from '../format.js';
 import {icon, label} from '../widgets.js';
 import {Page} from './page.js';
@@ -60,6 +60,8 @@ class AppsPage extends Page {
             height,
         });
         this.name = 'apps';
+        this._baseHeight = height ?? 150;
+        this._appCount = 0;
         this._tracker = tracker;
         this._period = 'today';
         this._key = null;
@@ -70,6 +72,35 @@ class AppsPage extends Page {
         this.add_child(this._buildList());
 
         this._update();
+    }
+
+    /** Grows with the tracked apps so more rows show at once instead of clipping at three. */
+    get pageHeight() {
+        const base = this._baseHeight ?? 150;
+        const count = this._appCount ?? 0;
+        if (count === 0)
+            return base;
+        // Header bar (~40 px) plus each app row (~32 px).
+        const needed = 40 + count * 32 + 10;
+        return Math.max(base, Math.min(340, needed));
+    }
+
+    set pageHeight(height) {
+        super.pageHeight = height;
+    }
+
+    onPageHeight(height) {
+        this._baseHeight = height;
+        this._syncHeight();
+    }
+
+    _syncHeight() {
+        const next = px(this.pageHeight);
+        if (this._syncedHeight === next)
+            return;
+        this._syncedHeight = next;
+        this.height = next;
+        this.emit('height-changed');
     }
 
     /** The heading, the period's total, and the switch between today, 7 days and 30 days. */
@@ -150,6 +181,7 @@ class AppsPage extends Page {
     /** Rebuilds the rows when what they show changed, and brings the total up to date. */
     _update() {
         const apps = this._apps();
+        this._appCount = apps.length;
         const total = apps.reduce((sum, app) => sum + Math.max(0, app.ms), 0);
         const period = PERIODS.find(({name}) => name === this._period);
         this._total.text = total > 0 ? `${Format.hoursMinutes(total)} ${period.total}` : '';
@@ -161,11 +193,13 @@ class AppsPage extends Page {
         const key = JSON.stringify([this._period, apps.map(app => [app.id, app.name])]);
         if (key === this._key) {
             apps.forEach((app, i) => this._rows[i].update(app, most));
+            this._syncHeight();
             return;
         }
         this._key = key;
         this._list.destroy_all_children();
         this._rows = apps.map(app => this._row(app, most));
+        this._syncHeight();
     }
 
     /** Adds one app's row: its icon, name, a bar against the most used, and its time; returns its updater. */

@@ -8,12 +8,12 @@ import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
-import {VERTICAL, onUiScale} from '../compat.js';
+import {VERTICAL, onUiScale, px} from '../compat.js';
 import {isShelfCopy} from '../downloads.js';
 import {DropLight} from '../dropLight.js';
 import {Thumbnails} from '../thumbnails.js';
 import {icon, iconButton, label, pillButton, setEnabled, underGear} from '../widgets.js';
-import {ClipsView} from './clips.js';
+import {CLIP_COLUMNS, CLIP_GAP, ClipsView} from './clips.js';
 import {FilesView, SHELF_CAPACITY} from './files.js';
 import {Page} from './page.js';
 import {PhoneCode, PhoneView} from './phone.js';
@@ -42,6 +42,9 @@ const SHARE_ERROR_MS = 5000;
 const COLOR_WAIT_MS = 400;
 /** A dragged file's colour comes from its preview, read within this long or not at all. */
 const COLOR_LATE_MS = 1500;
+/** Clipboard card height (.isle-clip: 103 px + 2 px border each side) and dynamic height cap (matching Notifications). */
+const CLIP_ROW_HEIGHT = 107;
+const MAX_PAGE_HEIGHT = 340;
 
 /** The Shelf page; `_clips` and `_files` draw its two tabs. */
 export const ShelfPage = GObject.registerClass({
@@ -62,6 +65,7 @@ export const ShelfPage = GObject.registerClass({
         });
         onUiScale(this, scale => (this.layout_manager.spacing = 16 * scale));
         this.name = 'shelf';
+        this._baseHeight = height ?? 150;
         this._history = history;
         this._settings = settings;
         this._tab = 'clipboard';
@@ -93,6 +97,7 @@ export const ShelfPage = GObject.registerClass({
 
         this._clips = new ClipsView(daemon);
         this._clips.connect('activated', (_view, item, paste) => this._onActivated(item, paste));
+        this._clips.connect('count-changed', () => this._syncHeight());
         this._thumbnails = new Thumbnails();
         this._files = new FilesView(daemon, this._thumbnails);
         this._files.connect('save', (_view, uri) => this.emit('save-requested', uri));
@@ -313,8 +318,10 @@ export const ShelfPage = GObject.registerClass({
             this._search.text = '';
             this._openSearch();
         }
-        if (changed)
+        if (changed) {
+            this._syncHeight();
             this.emit('helper-area-changed');
+        }
     }
 
     /** Each tab's controls in the bar, and the phone's code beside the Phone tab. */
@@ -427,6 +434,38 @@ export const ShelfPage = GObject.registerClass({
     /** A light that moves, rather than a flat wash. */
     get tintStyle() {
         return 'aura';
+    }
+
+    /** Grows vertically with the clipboard grid rows (like Notifications), keeping the island's width fixed. */
+    get pageHeight() {
+        const base = this._baseHeight ?? 150;
+        if (this._tab !== 'clipboard')
+            return base;
+        const count = this._clips?.shownCount ?? 0;
+        if (count === 0)
+            return base;
+        const rows = Math.ceil(count / CLIP_COLUMNS);
+        // Page top padding (6) + bar (29) + gap (8) = 43 px above the grid; bottom breathing room (8).
+        const needed = 43 + rows * CLIP_ROW_HEIGHT + (rows - 1) * CLIP_GAP + 8;
+        return Math.max(base, Math.min(MAX_PAGE_HEIGHT, needed));
+    }
+
+    set pageHeight(height) {
+        super.pageHeight = height;
+    }
+
+    onPageHeight(height) {
+        this._baseHeight = height;
+        this._syncHeight();
+    }
+
+    _syncHeight() {
+        const next = px(this.pageHeight);
+        if (this._syncedHeight === next)
+            return;
+        this._syncedHeight = next;
+        this.height = next;
+        this.emit('height-changed');
     }
 
     // Updates
@@ -629,15 +668,19 @@ export const ShelfPage = GObject.registerClass({
         // The keypad's arrows too: Num Lock on, they are not the plain ones.
         case Clutter.KEY_Left:
         case Clutter.KEY_KP_Left:
-        case Clutter.KEY_Up:
-        case Clutter.KEY_KP_Up:
             this._clips.moveSelection(-1);
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Right:
         case Clutter.KEY_KP_Right:
+            this._clips.moveSelection(1);
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_Up:
+        case Clutter.KEY_KP_Up:
+            this._clips.moveSelection(-CLIP_COLUMNS);
+            return Clutter.EVENT_STOP;
         case Clutter.KEY_Down:
         case Clutter.KEY_KP_Down:
-            this._clips.moveSelection(1);
+            this._clips.moveSelection(CLIP_COLUMNS);
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Escape:
             // First Esc clears the search; the next one closes the island.

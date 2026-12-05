@@ -16,6 +16,8 @@ export const Page = GObject.registerClass({
         'request-keyboard': {param_types: [GObject.TYPE_BOOLEAN]},
         // `preferredWidth` changed.
         'width-changed': {},
+        // `pageHeight` changed.
+        'height-changed': {},
         // `tint` changed.
         'tint-changed': {},
         // A 'aura' tint moved: time (s), level (0..1); see `Island.setTintMotion`.
@@ -34,8 +36,13 @@ export const Page = GObject.registerClass({
     _init(daemon, {height, ...params}) {
         super._init(params);
         this._pageHeight = height;
-        if (height !== undefined)
-            onUiScale(this, scale => (this.height = this._pageHeight * scale));
+        this._syncedHeight = undefined;
+        if (height !== undefined) {
+            onUiScale(this, scale => {
+                this._syncedHeight = this.pageHeight * scale;
+                this.height = this._syncedHeight;
+            });
+        }
         this.daemon = daemon;
         this._active = false;
         this._timeouts = new Map();
@@ -56,7 +63,8 @@ export const Page = GObject.registerClass({
         if (height === this._pageHeight)
             return;
         this._pageHeight = height;
-        this.height = height * uiScale();
+        this._syncedHeight = this.pageHeight * uiScale();
+        this.height = this._syncedHeight;
         this.onPageHeight(height);
     }
 
