@@ -1077,9 +1077,10 @@
 .isle-shelf-tile:hover { background-color: #1c1c1e; }
 .isle-shelf-tile:focus { background-color: rgba(255, 255, 255, 0.1); }
 .isle-shelf-tile-box { spacing: 4px; }
-/* Two lines high, a shorter name in the middle, as the drag-and-drop helper's (crates/isle-shelf). */
+/* Two lines high, a shorter name in the middle, as the drag-and-drop helper's (crates/isle-shelf).
+ * Fixed at 30 px (2.5 × 12 px) so Large size keeps the exact same tile height as the helper window. */
 .isle-shelf-name { font-size: 12px; text-align: center; }
-.isle-shelf-name-lines { font-size: 12px; height: 2.5em; }
+.isle-shelf-name-lines { height: 30px; }
 
 .isle-shelf-preview { border-radius: 12px; }
 .isle-shelf-preview.thumbnail { background-color: #2c2c2e; background-size: cover; }
@@ -1335,7 +1336,6 @@
 .isle-page.isle-large .isle-clip-badge-label { font-size: 12.5px; }
 .isle-page.isle-large .isle-clip-feedback-label { font-size: 13.5px; }
 .isle-page.isle-large .isle-shelf-name { font-size: 13.5px; }
-.isle-page.isle-large .isle-shelf-name-lines { font-size: 13.5px; }
 .isle-page.isle-large .isle-phone-title { font-size: 17px; }
 .isle-page.isle-large .isle-phone-step-digit { font-size: 11px; }
 .isle-page.isle-large .isle-phone-step-text { font-size: 13.5px; }
